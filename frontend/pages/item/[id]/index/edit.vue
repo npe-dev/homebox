@@ -520,13 +520,14 @@
     } as unknown as EntityFieldData);
   }
 
-  const { query, results, isLoading, triggerSearch } = useItemSearch(api, { immediate: false });
+  const { query, results, isLoading, triggerSearch, filterByLocation } = useItemSearch(api, { immediate: false });
   const parent = ref();
   // Resolved location shown in the "Location" selector. Kept separate from
   // `parent` (the "Parent Item" selector): when a parent item is chosen it
   // becomes the entity's real parent, while this stays the location the item
   // ultimately lives in (#1589).
   const location = ref();
+  filterByLocation(() => location.value);
   // True when `location` is the user's own choice, not inherited. Only explicit
   // choices are written back, so nested items follow their parent by default.
   const locationExplicit = ref(false);
