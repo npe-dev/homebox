@@ -3,6 +3,8 @@
 #   IMAGE_TAG           image tag to deploy (commit SHA)
 #   ALLOW_REGISTRATION  true|false (default false)
 #   BACKUP_DB           true|false (default false): copy the database before updating
+# Expects r2.env.new too when attachments go to Cloudflare R2: R2_ACCOUNT_ID, R2_BUCKET,
+# R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and optionally R2_ENDPOINT, one KEY=value per line.
 #   REGISTRY_USER       if set, logs in to GHCR with the token read from stdin
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -39,7 +41,56 @@ ALLOW_REGISTRATION=$ALLOW_REGISTRATION
 HBOX_AUTH_API_KEY_PEPPER=$PEPPER
 EOF
 
+# --- Attachment storage ---
+r2_value() { sed -n "s/^$1=//p" r2.env.new | tail -1; }
+USE_R2=false
+: > storage.env.new
+if [ -s r2.env.new ]; then
+  R2_BUCKET="$(r2_value R2_BUCKET)"
+  R2_KEY="$(r2_value R2_ACCESS_KEY_ID)"
+  R2_SECRET="$(r2_value R2_SECRET_ACCESS_KEY)"
+  R2_ENDPOINT="$(r2_value R2_ENDPOINT)"
+  [ -n "$R2_ENDPOINT" ] || R2_ENDPOINT="https://$(r2_value R2_ACCOUNT_ID).r2.cloudflarestorage.com"
+  USE_R2=true
+  cat > storage.env.new <<EOF
+HBOX_STORAGE_CONN_STRING='s3://$R2_BUCKET?region=auto&endpoint=$R2_ENDPOINT&use_path_style=true&request_checksum_calculation=when_required&response_checksum_validation=when_required'
+AWS_ACCESS_KEY_ID='$R2_KEY'
+AWS_SECRET_ACCESS_KEY='$R2_SECRET'
+EOF
+fi
+rm -f r2.env.new
+
+WAS_R2=false
+if [ -f storage.env ] && grep -q '^HBOX_STORAGE_CONN_STRING=' storage.env; then WAS_R2=true; fi
+if [ "$WAS_R2" = true ] && [ "$USE_R2" = false ]; then
+  echo "✗ Attachments are in R2, but the R2 secrets are missing. Nothing was changed."
+  rm -f storage.env.new
+  exit 1
+fi
+
+r2() {
+  RCLONE_CONFIG_R2_ACCESS_KEY_ID="$R2_KEY" RCLONE_CONFIG_R2_SECRET_ACCESS_KEY="$R2_SECRET" \
+    docker run --rm -i --network nginx_default -v "$PWD/data:/data:ro" \
+    -e RCLONE_CONFIG_R2_TYPE=s3 -e RCLONE_CONFIG_R2_PROVIDER=Cloudflare \
+    -e RCLONE_CONFIG_R2_ENDPOINT="$R2_ENDPOINT" -e RCLONE_CONFIG_R2_NO_CHECK_BUCKET=true \
+    -e RCLONE_CONFIG_R2_ACCESS_KEY_ID -e RCLONE_CONFIG_R2_SECRET_ACCESS_KEY \
+    rclone/rclone:1.71 --config /dev/null "$@"
+}
+# Everything in data/ but the database and the local storage's own metadata files. The originals stay.
+copy_attachments() { r2 "$1" /data "r2:$R2_BUCKET/data" --exclude '/homebox.db*' --exclude '*.attrs' "${@:2}"; }
+
+if [ "$USE_R2" = true ]; then
+  mkdir -p data
+  echo "→ Checking access to R2"
+  if ! { echo ok | r2 rcat "r2:$R2_BUCKET/deploy-check" --retries 1 && r2 deletefile "r2:$R2_BUCKET/deploy-check" --retries 1; }; then
+    echo "✗ Can't write to the R2 bucket. Check the R2 secrets. Nothing was changed."
+    rm -f storage.env.new
+    exit 1
+  fi
+fi
+
 echo "→ Pulling $IMAGE:$IMAGE_TAG (the old version keeps serving)"
+[ -f storage.env ] || : > storage.env
 docker compose --env-file .env.new -f compose.yaml.new config -q
 docker compose --env-file .env.new -f compose.yaml.new pull -q
 
@@ -73,6 +124,7 @@ rollback() {
   fi
   if [ -f .env.prev ]; then cp .env.prev .env; fi
   if [ -f compose.yaml.prev ]; then cp compose.yaml.prev compose.yaml; fi
+  if [ -f storage.env.prev ]; then cp storage.env.prev storage.env; fi
   docker compose up -d --wait --wait-timeout "$WAIT_TIMEOUT"
   echo "✓ $PREV_TAG is serving again"
   exit 1
@@ -81,7 +133,16 @@ rollback() {
 if [ "$UPDATE" = true ]; then
   cp .env .env.prev
   cp compose.yaml compose.yaml.prev
+  cp storage.env storage.env.prev
   trap rollback ERR
+  if [ "$USE_R2" = true ] && [ "$WAS_R2" = false ]; then
+    echo "→ Copying attachments to R2 (the app keeps serving)"
+    copy_attachments copy
+    echo "→ Stopping the app to copy the last changes"
+    docker compose stop
+    copy_attachments copy
+    copy_attachments check --one-way
+  fi
   if [ "$BACKUP_DB" = true ]; then
     echo "→ Stopping and backing up the database"
     docker compose stop
@@ -95,6 +156,7 @@ fi
 
 mv .env.new .env
 mv compose.yaml.new compose.yaml
+mv storage.env.new storage.env
 
 echo "→ Starting (waits for the healthcheck)"
 docker compose up -d --wait --wait-timeout "$WAIT_TIMEOUT" --remove-orphans

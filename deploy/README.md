@@ -32,13 +32,25 @@ in `/srv/homebox/backups`), add `BACKUP_DB='true'` beside `IMAGE_TAG=` in the wo
 
 Print QR labels only from the final `https://` address: they contain it.
 
+## Attachments in Cloudflare R2 (optional)
+
+With these environment secrets set, photos and other attachments are stored in R2:
+`R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` (an R2 API token with
+Object Read & Write on that bucket). A bucket with a jurisdiction also needs `R2_ENDPOINT`, such as
+`https://<account>.eu.r2.cloudflarestorage.com`. Keep the bucket private: Homebox serves the files.
+
+The first deploy with them copies the existing attachments, checks the copy, and then switches.
+The originals stay in `data/`. After that the secrets are required: without them a deploy stops,
+as new attachments exist only in R2. The database always stays on the VPS.
+
 ## On the VPS
 
 ```
 /srv/homebox/
   compose.yaml, deploy.sh   # written by the workflow
   .env                      # written by deploy.sh; holds the API key secret
-  data/                     # database and attachments
+  storage.env               # written by deploy.sh; the R2 keys, or empty
+  data/                     # database, and attachments unless they are in R2
 ```
 
 There is no automatic backup: copy `data/` off the server regularly.
