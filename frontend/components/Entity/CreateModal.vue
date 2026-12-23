@@ -290,7 +290,7 @@
   const route = useRoute();
 
   const parent = ref();
-  const { query, results, isLoading, triggerSearch } = useItemSearch(api, { immediate: false });
+  const { query, results, isLoading, triggerSearch, filterByLocation } = useItemSearch(api, { immediate: false });
   const subItemCreate = ref();
 
   const tagId = computed(() => {
@@ -381,6 +381,7 @@
     tags: [] as string[],
     photos: [] as PhotoPreview[],
   });
+  filterByLocation(() => form.location);
 
   async function handleTemplateSelected(template: EntityTemplateSummary | null) {
     if (!template) {
