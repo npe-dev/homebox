@@ -5,6 +5,8 @@ type SearchOptions = {
   immediate?: boolean;
 };
 
+const PARENTS_PER_REQUEST = 50;
+
 export function useItemSearch(client: UserClient, opts?: SearchOptions) {
   const query = ref("");
   const locations = ref<EntitySummary[]>([]);
@@ -12,52 +14,101 @@ export function useItemSearch(client: UserClient, opts?: SearchOptions) {
   const results = ref<EntitySummary[]>([]);
   const includeArchived = ref(false);
   const isLoading = ref(false);
-  const pendingQuery = ref<string | null>(null);
+  // Set when the query or filters change while a search is running.
+  let searchAgain = false;
+  let hasSearched = false;
+
+  async function fetchItems(q: string, parentIds: string[] = []): Promise<EntitySummary[] | null> {
+    const { data, error } = await client.items.getAll({
+      q,
+      parentIds,
+      tags: tags.value.map(t => t.id),
+      includeArchived: includeArchived.value,
+    });
+
+    if (error || !data) {
+      console.error("useItemSearch.search error:", error);
+      return null;
+    }
+    return data.items ?? [];
+  }
+
+  /**
+   * Items stored in the given locations, including items inside other items there.
+   * The API matches one level at a time, so walk down until nothing new turns up.
+   * The query is left out: a match may sit inside an item that doesn't match, and
+   * the selector filters what it shows by the query anyway.
+   */
+  async function fetchStoredIn(parents: EntitySummary[]): Promise<EntitySummary[] | null> {
+    const found = new Map<string, EntitySummary>();
+    let level = parents.map(p => p.id);
+    while (level.length > 0) {
+      const next: string[] = [];
+      // In chunks, as the ids go in the URL
+      for (let i = 0; i < level.length; i += PARENTS_PER_REQUEST) {
+        const items = await fetchItems("", level.slice(i, i + PARENTS_PER_REQUEST));
+        if (!items) {
+          return null;
+        }
+        for (const item of items) {
+          if (!found.has(item.id)) {
+            found.set(item.id, item);
+            next.push(item.id);
+          }
+        }
+      }
+      level = next;
+    }
+    return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
 
   watchDebounced(query, search, { debounce: 250, maxWait: 1000 });
   async function search(): Promise<boolean> {
     if (isLoading.value) {
-      // Store the latest query to run after current search completes
-      pendingQuery.value = query.value;
+      // Run again with the latest query and filters once this search completes
+      searchAgain = true;
       return false;
     }
 
-    const searchQuery = query.value;
     isLoading.value = true;
+    hasSearched = true;
     try {
-      const locIds = locations.value.map(l => l.id);
-      const tagIds = tags.value.map(t => t.id);
-
-      const { data, error } = await client.items.getAll({
-        q: searchQuery,
-        parentIds: locIds,
-        tags: tagIds,
-        includeArchived: includeArchived.value,
-      });
-
-      if (error || !data) {
-        console.error("useItemSearch.search error:", error);
+      const items = locations.value.length > 0 ? await fetchStoredIn(locations.value) : await fetchItems(query.value);
+      if (!items) {
         return false;
       }
 
-      results.value = data.items ?? [];
+      // These are for the old query or filters; the next search replaces them
+      if (!searchAgain) {
+        results.value = items;
+      }
       return true;
     } finally {
       isLoading.value = false;
 
-      // If user changed query while we were searching, run again with the latest query
-      if (pendingQuery.value !== null && pendingQuery.value !== searchQuery) {
-        const nextQuery = pendingQuery.value;
-        pendingQuery.value = null;
+      if (searchAgain) {
+        searchAgain = false;
         // Use nextTick to avoid potential recursion issues
         await nextTick();
-        if (query.value === nextQuery) {
-          await search();
-        }
-      } else {
-        pendingQuery.value = null;
+        await search();
       }
     }
+  }
+
+  /** Only find items stored in the given location; no location finds everything. */
+  function filterByLocation(location: () => EntitySummary | null | undefined) {
+    watch(
+      () => location()?.id,
+      id => {
+        locations.value = id ? [location()!] : [];
+        // Before the first search there is nothing out of date to replace
+        if (hasSearched) {
+          results.value = [];
+          triggerSearch();
+        }
+      },
+      { immediate: true }
+    );
   }
 
   async function triggerSearch(): Promise<boolean> {
@@ -88,5 +139,6 @@ export function useItemSearch(client: UserClient, opts?: SearchOptions) {
     tags,
     isLoading,
     triggerSearch,
+    filterByLocation,
   };
 }

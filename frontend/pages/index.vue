@@ -472,8 +472,7 @@
     </div>
     <footer v-if="status" class="bottom-0 mt-auto w-full pb-4 text-center">
       <p class="text-center text-sm">
-        {{ $t("global.version", { version: status.build.version }) }} ~
-        {{ $t("global.build", { build: status.build.commit }) }}
+        <a href="https://github.com/npe-dev/homebox" target="_blank" rel="noopener" class="underline">Source code</a>
       </p>
     </footer>
   </div>
