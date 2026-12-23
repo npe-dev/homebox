@@ -16,6 +16,8 @@ services:
       HBOX_OPTIONS_GITHUB_RELEASE_CHECK: "false"
       # TLS ends at Nginx Proxy Manager.
       HBOX_OPTIONS_TRUST_PROXY: "true"
+      # Goes into the QR codes on labels. Without it they hold only a path, which no phone can open.
+      HBOX_OPTIONS_HOSTNAME: https://homebox.npetrov.eu
       HBOX_OPTIONS_ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
       HBOX_AUTH_API_KEY_PEPPER: ${HBOX_AUTH_API_KEY_PEPPER:?set by deploy.sh}
     volumes:
