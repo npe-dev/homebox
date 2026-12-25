@@ -20,6 +20,9 @@ services:
       HBOX_OPTIONS_HOSTNAME: https://homebox.npetrov.eu
       HBOX_OPTIONS_ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
       HBOX_AUTH_API_KEY_PEPPER: ${HBOX_AUTH_API_KEY_PEPPER:?set by deploy.sh}
+    # Where attachments are stored. Written by deploy.sh; empty means ./data.
+    env_file:
+      - storage.env
     volumes:
       - ./data:/data
     networks:
