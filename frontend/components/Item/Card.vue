@@ -27,7 +27,7 @@
         />
         <div v-if="item.parent" class="absolute inset-x-1 bottom-1">
           <Badge class="text-wrap bg-secondary text-secondary-foreground hover:bg-secondary/70 hover:underline">
-            <NuxtLink v-if="item.parent" :to="`/location/${item.parent.id}`">
+            <NuxtLink v-if="item.parent" :to="parentLink">
               {{ locationString }}
             </NuxtLink>
           </Badge>
@@ -125,6 +125,11 @@
   });
 
   const objectContain = computed(() => imageUrl.value !== "/no-image.jpg" && !preferences.value.legacyImageFit);
+
+  // The parent can be an item, which lives under /item, not /location.
+  const parentLink = computed(
+    () => `/${props.item.parent?.entityType?.isLocation === false ? "item" : "location"}/${props.item.parent?.id}`
+  );
 
   const locationString = computed(
     () => props.locationFlatTree.find(l => l.id === props.item.parent?.id)?.treeString || props.item.parent?.name

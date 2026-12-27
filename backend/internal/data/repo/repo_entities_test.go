@@ -871,6 +871,29 @@ func TestEntityRepository_SyncChildLocations_KeepsChildrenAttached(t *testing.T)
 // TestEntityRepository_GetOne_DerivedLocation covers the Location field used
 // by the frontend to show where an item lives (#1589): the nearest ancestor
 // whose entity type is a location, however deeply the item is nested.
+// The UI builds links from these types: /location/<id> or /item/<id>.
+func TestEntityRepository_ParentTypes(t *testing.T) {
+	ctx := context.Background()
+	box := mustCreateEntity(t, "path-box", useContainerEntityType(t).ID, uuid.Nil)
+	item := mustCreateEntity(t, "path-item", useItemEntityType(t).ID, box.ID)
+	sub := mustCreateEntity(t, "path-subitem", useItemEntityType(t).ID, item.ID)
+
+	path, err := tRepos.Entities.PathForEntity(ctx, tGroup.ID, sub.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []EntityPath{
+		{Type: EntityPathTypeLocation, ID: box.ID, Name: box.Name},
+		{Type: EntityPathTypeItem, ID: item.ID, Name: item.Name},
+		{Type: EntityPathTypeItem, ID: sub.ID, Name: sub.Name},
+	}, path)
+
+	list, err := tRepos.Entities.QueryByGroup(ctx, tGroup.ID, EntityQuery{Page: 1, PageSize: 10, ParentItemIDs: []uuid.UUID{item.ID}})
+	require.NoError(t, err)
+	require.Len(t, list.Items, 1)
+	require.NotNil(t, list.Items[0].Parent)
+	require.NotNil(t, list.Items[0].Parent.EntityType)
+	assert.False(t, list.Items[0].Parent.EntityType.IsLocation)
+}
+
 func TestEntityRepository_GetOne_DerivedLocation(t *testing.T) {
 	ctx := context.Background()
 	containerET := useContainerEntityType(t)
