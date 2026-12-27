@@ -942,7 +942,9 @@ func (r *EntityRepository) QueryByGroup(ctx context.Context, gid uuid.UUID, q En
 
 	qb = qb.
 		WithTag().
-		WithParent().
+		WithParent(func(eq *ent.EntityQuery) {
+			eq.WithEntityType()
+		}).
 		WithEntityType().
 		WithAttachments(func(aq *ent.AttachmentQuery) {
 			aq.Where(
@@ -2994,21 +2996,22 @@ func (r *EntityRepository) PathForEntity(ctx context.Context, gid, entityID uuid
 	defer span.End()
 
 	query := `WITH RECURSIVE entity_path AS (
-		SELECT id, name, entity_children
+		SELECT id, name, entity_children, entity_type_entities
 		FROM entities
 		WHERE id = $1
 		AND group_entities = $2
 
 		UNION ALL
 
-		SELECT e.id, e.name, e.entity_children
+		SELECT e.id, e.name, e.entity_children, e.entity_type_entities
 		FROM entities e
 		JOIN entity_path ep ON e.id = ep.entity_children
 		WHERE e.group_entities = $2
 	  )
 
-	  SELECT id, name
-	  FROM entity_path`
+	  SELECT ep.id, ep.name, CASE WHEN et.is_location THEN 'location' ELSE 'item' END
+	  FROM entity_path ep
+	  LEFT JOIN entity_types et ON et.id = ep.entity_type_entities`
 
 	queryCtx, querySpan := entityTracer().Start(ctx, "repo.EntityRepository.PathForEntity.query")
 	rows, err := r.db.Sql().QueryContext(queryCtx, query, entityID, gid)
@@ -3024,8 +3027,7 @@ func (r *EntityRepository) PathForEntity(ctx context.Context, gid, entityID uuid
 
 	for rows.Next() {
 		var entry EntityPath
-		entry.Type = EntityPathTypeLocation
-		if err := rows.Scan(&entry.ID, &entry.Name); err != nil {
+		if err := rows.Scan(&entry.ID, &entry.Name, &entry.Type); err != nil {
 			recordSpanError(querySpan, err)
 			querySpan.End()
 			recordSpanError(span, err)
